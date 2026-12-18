@@ -283,7 +283,10 @@ class Api::V1::HorsesController < ApplicationController
 
   unless current_user
     Rails.logger.error "❌ No authenticated user found! Redirecting to login."
-    return render json: { error: '⚠️ You need to log in to claim this horse.', redirect: '/welcome' }, status: :unauthorized
+    # Pré-visualização para a página de boas-vindas: só o nome do cavalo, e só enquanto o link
+    # não foi usado. A imagem deixou de ir no link de partilha (era um endereço público e permanente).
+    preview = shared_link.status == 'used' ? {} : { horse_name: shared_link.horse&.name }
+    return render json: { error: '⚠️ You need to log in to claim this horse.', redirect: '/welcome' }.merge(preview), status: :unauthorized
   end
 
   if shared_link.status == 'used'
