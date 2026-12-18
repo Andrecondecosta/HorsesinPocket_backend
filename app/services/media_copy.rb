@@ -25,13 +25,19 @@ class MediaCopy
   private
 
   def copy(blob)
-    if @target.exist?(blob.key)
-      return "ja_existe_ok" if same_checksum?(blob)
-      return "seria_substituido (no destino com checksum diferente)" if @dry_run
-      upload(blob, motivo: "substituido")
+    existe = @target.exist?(blob.key)
+    return "ja_existe_ok" if existe && same_checksum?(blob)
+
+    # A simulação também vai buscar e confirma o original, para dar o mesmo resultado que a cópia
+    # a sério (nao_existe, origem_diferente); só não envia nada para o destino
+    bytes = MediaOriginal.fetch(blob)
+    problema = origin_problem(blob, bytes)
+    return problema if problema
+
+    if @dry_run
+      existe ? "seria_substituido (no destino com checksum diferente)" : "seria_copiado"
     else
-      return "seria_copiado" if @dry_run
-      upload(blob, motivo: "copiado")
+      upload(blob, bytes, motivo: existe ? "substituido" : "copiado")
     end
   rescue MediaOriginal::NotFound => e
     "nao_existe: #{e.message}"
@@ -39,11 +45,14 @@ class MediaCopy
     "erro: #{e.class}: #{e.message.to_s[0, 200]}"
   end
 
-  def upload(blob, motivo:)
-    bytes = MediaOriginal.fetch(blob)
+  def origin_problem(blob, bytes)
     return "origem_diferente (tamanho #{bytes.bytesize} em vez de #{blob.byte_size})" if bytes.bytesize != blob.byte_size
     return "origem_diferente (checksum)" if blob.checksum.present? && Digest::MD5.base64digest(bytes) != blob.checksum
 
+    nil
+  end
+
+  def upload(blob, bytes, motivo:)
     # O checksum vai como Content-MD5: o destino recusa o ficheiro se os bytes não baterem certo
     @target.upload(blob.key, StringIO.new(bytes), checksum: blob.checksum,
                                                   content_type: blob.content_type, filename: blob.filename)

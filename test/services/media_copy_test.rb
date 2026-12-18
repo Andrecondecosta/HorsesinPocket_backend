@@ -38,6 +38,16 @@ class MediaCopyTest < ActiveSupport::TestCase
     assert_not @target.exist?(@blob.key)
   end
 
+  test "simulação confirma a origem: ficheiro que não existe dá nao_existe, como na cópia a sério" do
+    @blob.service.delete(@blob.key)
+    assert_match(/\Anao_existe/, run_copy(dry_run: true))
+  end
+
+  test "simulação confirma a origem: origem diferente do blob dá origem_diferente" do
+    @blob.update_column(:checksum, Digest::MD5.base64digest("outra coisa"))
+    assert_equal "origem_diferente (checksum)", run_copy(dry_run: true)
+  end
+
   test "ficheiro que não existe na origem: nao_existe, e nada no destino" do
     @blob.service.delete(@blob.key)
     assert_match(/\Anao_existe/, run_copy)
