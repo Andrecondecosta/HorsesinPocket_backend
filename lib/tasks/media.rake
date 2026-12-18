@@ -65,6 +65,48 @@ namespace :media do
   end
 end
 
+namespace :media do
+  desc "Teste de ligação ao R2 (escreve, lê, confirma que o bucket é privado e que o endereço pré-assinado abre, apaga). Não toca nos blobs."
+  task r2_check: :environment do
+    require "digest"
+    require "net/http"
+
+    service_name = ENV["R2_CHECK_SERVICE"].presence || "r2"
+    service = ActiveStorage::Blob.services.fetch(service_name.to_sym)
+    key = "r2-check/#{SecureRandom.uuid}"
+    data = "HorseHub r2_check #{Time.now.utc.iso8601}"
+    passos = []
+
+    begin
+      service.upload(key, StringIO.new(data), checksum: Digest::MD5.base64digest(data))
+      passos << "escrita com Content-MD5"
+
+      raise "o conteúdo lido é diferente do escrito" unless service.download(key) == data
+      passos << "leitura igual"
+
+      if service.respond_to?(:bucket) # só no S3/R2
+        anonymous = Net::HTTP.get_response(URI(service.bucket.object(key).public_url))
+        raise "o bucket responde #{anonymous.code} a um pedido SEM assinatura: não é privado" if anonymous.is_a?(Net::HTTPSuccess)
+        passos << "bucket privado (sem assinatura: #{anonymous.code})"
+
+        url = service.url(key, expires_in: 1.minute, filename: ActiveStorage::Filename.new("check.txt"),
+                               content_type: "text/plain", disposition: :inline)
+        signed = Net::HTTP.get_response(URI(url))
+        raise "o endereço pré-assinado respondeu #{signed.code}" unless signed.is_a?(Net::HTTPSuccess) && signed.body == data
+        raise "o endereço pré-assinado não tem prazo" unless url.include?("X-Amz-Expires=60")
+        passos << "endereço pré-assinado abre e expira em 60 s"
+      end
+    ensure
+      service.delete(key)
+    end
+
+    raise "o ficheiro de teste não foi apagado" if service.exist?(key)
+    passos << "apagado"
+
+    puts "OK: ligação ao serviço #{service_name} (#{passos.join(', ')})."
+  end
+end
+
 # A que cavalo e dono pertence um blob (para decidir caso a caso o que fazer com os que falham)
 module MediaBackupReport
   def self.attachments_of(blob)

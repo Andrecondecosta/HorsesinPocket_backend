@@ -59,3 +59,24 @@ class MediaBackupTaskTest < ActiveSupport::TestCase
     assert_empty Dir.children(File.join(@dir, "ficheiros"))
   end
 end
+
+# O teste de ligação ao R2 corre aqui contra o disco dos testes (sem rede): escreve, lê e apaga
+class MediaR2CheckTaskTest < ActiveSupport::TestCase
+  setup do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("media:r2_check")
+    ENV["R2_CHECK_SERVICE"] = "test"
+  end
+
+  teardown do
+    Rake::Task["media:r2_check"].reenable
+    ENV.delete("R2_CHECK_SERVICE")
+  end
+
+  test "escreve, lê e apaga o ficheiro de teste, sem tocar nos blobs" do
+    assert_no_difference -> { ActiveStorage::Blob.count } do
+      assert_output(/OK: ligação ao serviço test \(escrita com Content-MD5, leitura igual, apagado\)/) do
+        Rake::Task["media:r2_check"].invoke
+      end
+    end
+  end
+end
