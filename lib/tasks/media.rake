@@ -107,6 +107,34 @@ namespace :media do
   end
 end
 
+namespace :media do
+  desc "Copia os originais de todos os blobs para o R2 (mesma chave, checksum confirmado). DRY_RUN=1 só lista. Não altera blobs."
+  task copy_to_r2: :environment do
+    target_name = ENV["COPY_TARGET_SERVICE"].presence || "r2"
+    target = ActiveStorage::Blob.services.fetch(target_name.to_sym)
+    dry_run = ENV["DRY_RUN"] == "1"
+
+    puts "#{dry_run ? 'SIMULAÇÃO (nada é copiado)' : 'Cópia'} de #{ActiveStorage::Blob.count} blobs para o serviço #{target_name}"
+    results = MediaCopy.new(target: target, dry_run: dry_run).call
+
+    por_estado = results.group_by { |r| r.estado.split(/[ :]/).first }
+    puts
+    por_estado.sort.each { |estado, rs| puts "  #{estado}: #{rs.size} (#{rs.map(&:blob_id).join(', ')})" }
+
+    if target.respond_to?(:bucket)
+      objetos = target.bucket.objects.reject { |o| o.key.start_with?("r2-check/") }.size
+      puts "Objetos no bucket #{target.bucket.name}: #{objetos}"
+    end
+
+    falhas = results.select { |r| r.estado.start_with?("erro", "origem_diferente") }
+    if falhas.any?
+      puts "ATENÇÃO: #{falhas.size} com erro. Nada foi alterado na base de dados; pode voltar a correr-se."
+      exit 1
+    end
+    puts dry_run ? "Simulação terminada." : "OK: cópia terminada (os nao_existe são os blobs sem ficheiro no Cloudinary)."
+  end
+end
+
 # A que cavalo e dono pertence um blob (para decidir caso a caso o que fazer com os que falham)
 module MediaBackupReport
   def self.attachments_of(blob)
