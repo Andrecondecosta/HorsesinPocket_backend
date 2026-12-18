@@ -1,6 +1,5 @@
 
 Rails.application.routes.draw do
-  get 'screenshots/create'
   namespace :api do
     namespace :v1 do
       resources :horses do
