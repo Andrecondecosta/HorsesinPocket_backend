@@ -1,3 +1,7 @@
+# ATENÇÃO: o Render NÃO usa este Dockerfile. O serviço do backend corre como app Ruby nativa,
+# com o Build Command "bundle install && bundle exec rails db:migrate" (definido no painel do Render).
+# Este ficheiro só serve para correr a app num contentor localmente.
+
 # Usa uma imagem base Ruby
 FROM ruby:3.2
 

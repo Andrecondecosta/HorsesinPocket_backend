@@ -23,13 +23,6 @@ Rails.application.configure do
   # Enable static file serving if `RAILS_SERVE_STATIC_FILES` is set.
   config.public_file_server.enabled = ENV['RAILS_SERVE_STATIC_FILES'].present?
 
-  # Compress JavaScripts and CSS
-  config.assets.js_compressor = :uglifier
-  config.assets.css_compressor = :sass
-
-  # Do not fall back to assets pipeline if a precompiled asset is missed.
-  config.assets.compile = false
-
   # Store uploaded files on the configured storage service.
 
   # Force all access to the app over SSL and use secure cookies.
@@ -71,9 +64,6 @@ Rails.application.configure do
 
   # Do not dump schema after migrations.
   config.active_record.dump_schema_after_migration = false
-
-  # Precompile assets before runtime
-  config.assets.digest = true
 
   # Add allowed hosts for production.
   config.hosts << "horsesinpocket-backend-2.onrender.com"

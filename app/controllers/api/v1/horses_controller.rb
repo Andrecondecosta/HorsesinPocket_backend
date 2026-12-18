@@ -223,7 +223,7 @@ class Api::V1::HorsesController < ApplicationController
                               .lock("FOR UPDATE SKIP LOCKED")
 
       if recent_link.exists?
-        Rails.logger.info "⏳ Link recente encontrado: #{recent_link.first.token}. Usando esse link."
+        Rails.logger.info "⏳ Link recente encontrado (id #{recent_link.first.id}). Usando esse link."
         return render json: { link: "#{Rails.application.routes.default_url_options[:host]}/horses/shared/#{recent_link.first.token}" }, status: :ok
       end
 
@@ -235,7 +235,7 @@ class Api::V1::HorsesController < ApplicationController
         can_reshare: can_reshare
       )
 
-      Rails.logger.info "✅ Novo link criado: #{shared_link.token}"
+      Rails.logger.info "✅ Novo link criado (id #{shared_link.id})"
 
     existing_log = Log.where(action: 'shared_via_link', horse_name: @horse.name, user_id: current_user.id)
                       .where("recipient LIKE ?", "Pending%")
@@ -270,16 +270,17 @@ class Api::V1::HorsesController < ApplicationController
 
 
  def shared
-  Rails.logger.info "🟢 Starting sharing request with token: #{params[:token]}"
+  # O token nunca vai para os registos: quem os lesse podia usar um link ainda por abrir
+  Rails.logger.info "🟢 Starting sharing request"
 
   shared_link = SharedLink.find_by(token: params[:token])
 
   if shared_link.nil?
-    Rails.logger.error "❌ Sharing link not found for token: #{params[:token]}"
+    Rails.logger.error "❌ Sharing link not found"
     return render json: { error: 'Sharing link not found' }, status: :not_found
   end
 
-  Rails.logger.info "✅ Sharing link found: #{shared_link.inspect}"
+  Rails.logger.info "✅ Sharing link found (id #{shared_link.id}, horse #{shared_link.horse_id}, status #{shared_link.status})"
 
   unless current_user
     Rails.logger.error "❌ No authenticated user found! Redirecting to login."

@@ -8,7 +8,7 @@ class Api::V1::SessionsController < ApplicationController
       token = encode_token({ user_id: user.id })
 
       if params[:shared_token].present?
-        Rails.logger.info("🔹 Received shared_token: #{params[:shared_token]}")
+        Rails.logger.info("🔹 Received shared_token")
 
         shared_link = SharedLink.find_by(token: params[:shared_token])
 
