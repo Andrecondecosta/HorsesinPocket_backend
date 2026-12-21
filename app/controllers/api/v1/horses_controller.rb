@@ -1,6 +1,8 @@
 include Rails.application.routes.url_helpers
 
 class Api::V1::HorsesController < ApplicationController
+  include MediaUrls
+
   skip_before_action :authorized, only: [:shared]
   before_action :set_horse, only: [:show, :update, :destroy, :delete_shares, :share_via_link]
   # Só o dono altera o cavalo (quem recebeu tem acesso de leitura)
@@ -12,11 +14,7 @@ class Api::V1::HorsesController < ApplicationController
   def index
     @horses = current_user.horses.includes(:ancestors, images_attachments: :blob, videos_attachments: :blob)
     render json: @horses.map { |horse|
-      horse.as_json.merge({
-        images: horse.images.map { |image| url_for(image) },
-        videos: horse.videos.map { |video| url_for(video) },
-        ancestors: horse.ancestors
-      })
+      horse.as_json.merge(media_fields(horse)).merge(ancestors: horse.ancestors)
     }, status: :ok
   rescue => e
     render json: { error: e.message }, status: :internal_server_error
@@ -28,10 +26,8 @@ class Api::V1::HorsesController < ApplicationController
     render json: horse.as_json.merge(
       is_owner: horse.creator == current_user,
       can_share: horse.shareable_by?(current_user),
-      images: horse.images.map { |image| url_for(image) },
-      videos: horse.videos.map { |video| url_for(video) },
       ancestors: horse.ancestors
-    )
+    ).merge(media_fields(horse))
   end
 
   # Cria um novo cavalo
@@ -52,11 +48,7 @@ class Api::V1::HorsesController < ApplicationController
           current_user.increment!(:used_horses)
       process_ancestors(@horse, params[:horse][:ancestors_attributes])
 
-      render json: @horse.as_json.merge({
-        images: @horse.images.map { |image| url_for(image) },
-        videos: @horse.videos.map { |video| url_for(video) },
-        ancestors: @horse.ancestors
-      }), status: :created
+      render json: @horse.as_json.merge(media_fields(@horse)).merge(ancestors: @horse.ancestors), status: :created
     else
       render json: { errors: @horse.errors.full_messages }, status: :unprocessable_entity
     end
@@ -69,8 +61,8 @@ class Api::V1::HorsesController < ApplicationController
         process_ancestors(@horse, params[:horse][:ancestors_attributes])
 
         # Purga apenas as imagens e vídeos explicitamente deletados
-        purge_images if params[:deleted_images].present?
-        purge_videos if params[:deleted_videos].present?
+        purge_images if params[:deleted_images].present? || params[:deleted_image_ids].present?
+        purge_videos if params[:deleted_videos].present? || params[:deleted_video_ids].present?
 
         # Adiciona novas imagens sem ultrapassar o limite
         if params[:horse][:images].present?
@@ -94,11 +86,7 @@ class Api::V1::HorsesController < ApplicationController
           end
         end
 
-        render json: @horse.as_json.merge({
-          images: @horse.images.map { |img| url_for(img) },
-          videos: @horse.videos.map { |vid| url_for(vid) },
-          ancestors: @horse.ancestors
-        })
+        render json: @horse.as_json.merge(media_fields(@horse)).merge(ancestors: @horse.ancestors)
       else
         render json: { errors: @horse.errors.full_messages }, status: :unprocessable_entity
       end
@@ -363,8 +351,10 @@ def received_horses
     # Quem partilhou; se não estiver registado (partilhas antigas ou pelo registo), o dono do cavalo
     sender_user = (user_horse && User.find_by(id: user_horse.shared_by)) || horse.creator
 
-    horse.as_json.merge({
-      images: horse.images.map { |image| url_for(image) },
+    # Só quem tem o acesso ativo recebe endereços das fotos (em pausa ou retirado: nenhum)
+    access_active = user_horse.nil? || user_horse.status.nil? || user_horse.status == 'active'
+
+    horse.as_json.merge(access_active ? media_fields(horse, videos: false) : no_media_fields).merge({
       sender_name: sender_user&.name || 'Desconhecido',
       status: user_horse&.status || 'active',
       can_reshare: user_horse&.can_reshare || false
@@ -427,47 +417,39 @@ end
 
   private
 
+  # Apaga os anexos pedidos: pelo id (deleted_image_ids/deleted_video_ids, frontend novo) ou,
+  # durante a transição, pelo endereço (deleted_images/deleted_videos, frontend antigo)
   def purge_images
-    return unless params[:deleted_images].present?
-
-    Rails.logger.debug "Imagens para remover: #{params[:deleted_images]}"
-
-    @horse.images.each do |image|
-      Rails.logger.debug "Verificando imagem: #{url_for(image)}"
-      if params[:deleted_images].include?(url_for(image))
-        Rails.logger.debug "Removendo imagem: #{url_for(image)}"
-        image.purge
-      end
-    end
+    purge_attachments(@horse.images, ids: params[:deleted_image_ids], urls: params[:deleted_images])
   end
-
-
-
 
   def purge_videos
-    return unless params[:deleted_videos].present?
+    purge_attachments(@horse.videos, ids: params[:deleted_video_ids], urls: params[:deleted_videos])
+  end
 
-    params[:deleted_videos].each do |video_url|
-      video = @horse.videos.find do |vid|
-        begin
-          url_for(vid) == video_url
-        rescue => e
-          Rails.logger.error "Erro ao verificar vídeo para exclusão: #{e.message}"
-          nil
-        end
-      end
+  def purge_attachments(attachments, ids:, urls:)
+    ids = Array(ids).map(&:to_i)
+    urls = Array(urls).map(&:to_s)
 
-      if video
-        Rails.logger.debug "Removendo vídeo: #{url_for(video)}"
-        video.purge
-      else
-        Rails.logger.debug "Vídeo não encontrado: #{video_url}"
-      end
+    attachments.each do |attachment|
+      next unless ids.include?(attachment.id) || legacy_url_match?(attachment, urls)
+
+      Rails.logger.info "Removendo anexo #{attachment.id} do cavalo #{@horse.id}"
+      attachment.purge
     end
   end
 
+  # O endereço antigo (/rails/active_storage/blobs/redirect/<signed_id>/…, qualquer domínio) ou um
+  # endereço com prazo, que muda a cada pedido mas contém a chave do blob. Só se compara com os
+  # anexos deste cavalo, por isso o endereço de outro cavalo nunca apaga nada.
+  def legacy_url_match?(attachment, urls)
+    return false if urls.empty?
 
-
+    blob = attachment.blob
+    urls.any? { |url| url.include?(blob.signed_id) || url.include?(blob.key) }
+  rescue StandardError
+    false
+  end
 
   def attach_images(new_images)
     return unless new_images.present?

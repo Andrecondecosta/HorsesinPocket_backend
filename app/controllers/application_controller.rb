@@ -1,4 +1,6 @@
 class ApplicationController < ActionController::API
+  # Dá ao Active Storage o endereço do pedido, para gerar endereços de ficheiros (blob.url)
+  include ActiveStorage::SetCurrent
   before_action :authorized
   before_action :set_security_headers
 
